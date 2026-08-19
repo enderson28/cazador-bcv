@@ -1,4 +1,5 @@
 import os
+import time
 import re
 import subprocess
 import requests
@@ -11,17 +12,22 @@ URL_BOT_RAILWAY_SECUNDARIO = os.getenv("URL_BOT_RAILWAY_SECUNDARIO")
 CLAVE_SECRETA_BCV = os.getenv("CLAVE_SECRETA_BCV")
 
 def obtener_tasa_bcv_bypass():
-    target_url = "https://www.bcv.org.ve"
+    # 💥 Cache Buster: El timestamp obliga al servidor del BCV a dar la página en vivo sin usar caché
+    timestamp = int(time.time())
+    target_url = f"https://www.bcv.org.ve/?_nocache={timestamp}"
 
     try:
-        print("🔍 Consultando la web del BCV directamente vía curl (insecure)...")
+        print("🔍 Consultando la web del BCV directamente via curl (insecure)...")
 
-        # Ejecutamos curl con -k (insecure) y User-Agent de navegador para saltar SSL y bloqueos
+        # Ejecutamos curl forzando la deshabilitación de caché
         comando = [
             "curl", "-s", "-k",
+            "-H", "Cache-Control: no-cache, no-store, must-revalidate",
+            "-H", "Pragma: no-cache",
             "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             target_url
         ]
+        
 
         resultado = subprocess.run(comando, capture_output=True, text=True, timeout=30)
         html_content = resultado.stdout
