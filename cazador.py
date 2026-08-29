@@ -74,17 +74,20 @@ def enviar_webhook(url, nombre_bot, payload):
         res = requests.post(url, json=payload, timeout=10)
 
         if res.status_code == 200:
-            datos_respuesta = res.json() if res.headers.get('content-type') == 'application/json' else {}
-
-            if datos_respuesta.get("status") == "ignored":
-                print(f"😴 [{nombre_bot}] La tasa de hoy ya estaba registrada. Sin cambios.")
-            else:
-                print(f"🔥 [{nombre_bot}] ¡Tasa enviada y actualizada con éxito!")
+            try:
+                datos_respuesta = res.json()
+                if datos_respuesta.get("status") == "ignored":
+                    print(f"🤔 [{nombre_bot}] La tasa de hoy ya estaba registrada. Sin cambios.")
+                else:
+                    print(f"🔥 [{nombre_bot}] ¡Tasa enviada y actualizada con éxito!")
+            except Exception:
+                print(f"⚠️ [{nombre_bot}] Petición exitosa (200 OK) pero no devolvió JSON. Respuesta: {res.text[:100]}")
         else:
-            print(f"❌ [{nombre_bot}] El bot rechazó la actualización. Respuesta: {res.status_code} - {res.text}")
+            print(f"❌ [{nombre_bot}] El bot rechazó la actualización. Código ({res.status_code}) - Respuesta: {res.text[:100]}")
 
     except Exception as e:
         print(f"❌ [{nombre_bot}] Error enviando la notificación: {e}")
+        
 
 def notificar_al_bot(tasa, fecha):
     if not tasa or not fecha:
