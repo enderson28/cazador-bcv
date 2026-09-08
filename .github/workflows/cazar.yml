@@ -2,8 +2,8 @@ name: Ejecutar El Cazador BCV
 
 on:
   schedule:
-    # Se ejecuta en los minutos 3, 11, 19, 27, 35, 43, 51 (esquiva las horas en punto)
-    - cron: '3/8 19-23 * * 1-5'
+    # Ejemplo: ejecuta a los minutos 7, 19, 31, 43, 55 entre las 3 PM y 7 PM
+    - cron: '7,19,31,43,55 19-23 * * 1-5'
   workflow_dispatch: # Permite ejecutarlo manualmente con un botón en cualquier momento
   
 jobs:
