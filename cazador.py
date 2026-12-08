@@ -3,6 +3,7 @@ import time
 import re
 import subprocess
 import requests
+import json
 from bs4 import BeautifulSoup
 
 # URLs de los Webhooks en Railway
@@ -121,42 +122,80 @@ URL_PREDICCIONES_JSON = os.getenv("URL_PREDICCIONES_JSON")
 
 
 def obtener_top5_predicciones_fuente():
-    if not URL_PREDICCIONES_JSON:
-        return []
-
+    url_polymarket = (
+        "https://gamma-api.polymarket.com/markets"
+        "?active=true&closed=false&order=volume24hr&ascending=false&limit=10"
+    )
     try:
-        res = requests.get(URL_PREDICCIONES_JSON, timeout=10)
+        headers = {"User-Agent": "Mozilla/5.0"}
+        res = requests.get(url_polymarket, headers=headers, timeout=12)
         if res.status_code != 200:
-            print(f"⚠️ [PREDICCIONES] Fuente respondió HTTP {res.status_code}")
+            print(f"⚠️ [PREDICCIONES] Polymarket respondió HTTP {res.status_code}")
             return []
 
-        data = res.json()
-        lista = data.get("top5") if isinstance(data, dict) else data
-        if not isinstance(lista, list) or len(lista) == 0:
+        mercados = res.json()
+        if not isinstance(mercados, list):
             return []
 
         normalizados = []
-        for item in lista[:5]:
-            if not isinstance(item, dict):
+        for m in mercados:
+            if not isinstance(m, dict):
                 continue
-            opciones_raw = item.get("opciones") or []
+
+            pregunta = str(m.get("question") or m.get("title") or "").strip()
+            if not pregunta:
+                continue
+
+            # Parsear nombres de opciones y precios (probabilidades)
+            outcomes_raw = m.get("outcomes")
+            prices_raw = m.get("outcomePrices")
+            try:
+                outcomes = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else (outcomes_raw or [])
+                prices = json.loads(prices_raw) if isinstance(prices_raw, str) else (prices_raw or [])
+            except Exception:
+                continue
+
             opciones_limpias = []
-            for op in opciones_raw:
-                if isinstance(op, (list, tuple)) and len(op) >= 2:
-                    opciones_limpias.append((str(op[0]), str(op[1])))
+            for idx, nombre_op in enumerate(outcomes):
+                if idx < len(prices):
+                    try:
+                        pct = round(float(prices[idx]) * 100)
+                        if 0 <= pct <= 100:
+                            opciones_limpias.append((str(nombre_op), f"{pct}%"))
+                    except Exception:
+                        pass
+
+            if len(opciones_limpias) < 2:
+                continue
+
+            # Formatear volumen 24h o total
+            vol_num = float(m.get("volume24hr") or m.get("volumeNum") or 0)
+            if vol_num >= 1_000_000:
+                vol_str = f"${vol_num / 1_000_000:.2f}M"
+            elif vol_num >= 1_000:
+                vol_str = f"${vol_num / 1_000:.2f}K"
+            else:
+                vol_str = f"${vol_num:.0f}"
+
+            categoria = str(m.get("category") or "Mercado Global").strip()
+            estado = "En vivo" if m.get("active") else "Programado"
 
             normalizados.append({
-                "evento": str(item.get("evento", "Evento")),
-                "categoria": str(item.get("categoria", "Predicción")),
-                "volumen": str(item.get("volumen", "N/D")),
-                "opciones": opciones_limpias,
-                "estado": str(item.get("estado", "")),
+                "evento": pregunta[:75],
+                "categoria": categoria,
+                "volumen": vol_str,
+                "opciones": opciones_limpias[:3],
+                "estado": estado,
             })
 
-        return normalizados[:5]
+            if len(normalizados) >= 5:
+                break
+
+        return normalizados
     except Exception as e:
-        print(f"⚠️ [PREDICCIONES] Error consultando fuente externa: {e}")
+        print(f"⚠️ [PREDICCIONES] Error consultando Polymarket: {e}")
         return []
+
 
 
 def notificar_predicciones_al_bot(top5):
