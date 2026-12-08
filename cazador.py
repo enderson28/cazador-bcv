@@ -120,56 +120,96 @@ def construir_url_predicciones(url_base_o_bcv):
 
 URL_PREDICCIONES_JSON = os.getenv("URL_PREDICCIONES_JSON")
 
-
 def obtener_top5_predicciones_fuente():
-    url_polymarket = (
-        "https://gamma-api.polymarket.com/markets"
-        "?active=true&closed=false&order=volume24hr&ascending=false&limit=10"
+    url_futbol = (
+        "https://gamma-api.polymarket.com/events"
+        "?tag_slug=soccer&active=true&closed=false&order=volume24hr&ascending=false&limit=20"
     )
     try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        res = requests.get(url_polymarket, headers=headers, timeout=12)
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Accept-Encoding": "gzip",
+        }
+        res = requests.get(url_futbol, headers=headers, timeout=12)
         if res.status_code != 200:
-            print(f"⚠️ [PREDICCIONES] Polymarket respondió HTTP {res.status_code}")
+            print(f"⚠️ [PREDICCIONES] Polymarket Fútbol respondió HTTP {res.status_code}")
             return []
 
-        mercados = res.json()
-        if not isinstance(mercados, list):
+        eventos = res.json()
+        if not isinstance(eventos, list):
             return []
 
-        normalizados = []
-        for m in mercados:
-            if not isinstance(m, dict):
+        candidatos = []
+        for ev in eventos:
+            if not isinstance(ev, dict) or ev.get("closed"):
                 continue
 
-            pregunta = str(m.get("question") or m.get("title") or "").strip()
-            if not pregunta:
+            titulo = str(ev.get("title") or "").strip()
+            if not titulo:
                 continue
 
-            # Parsear nombres de opciones y precios (probabilidades)
-            outcomes_raw = m.get("outcomes")
-            prices_raw = m.get("outcomePrices")
-            try:
-                outcomes = json.loads(outcomes_raw) if isinstance(outcomes_raw, str) else (outcomes_raw or [])
-                prices = json.loads(prices_raw) if isinstance(prices_raw, str) else (prices_raw or [])
-            except Exception:
+            mercados_ev = ev.get("markets") or []
+            if not isinstance(mercados_ev, list) or len(mercados_ev) == 0:
                 continue
 
-            opciones_limpias = []
-            for idx, nombre_op in enumerate(outcomes):
-                if idx < len(prices):
+            opciones_partido = []
+
+            # Caso A: Evento con 3 sub-mercados (Local / Empate / Visitante)
+            if len(mercados_ev) >= 3:
+                for m in mercados_ev[:3]:
+                    if not isinstance(m, dict):
+                        continue
+                    nombre_op = str(
+                        m.get("groupItemTitle")
+                        or m.get("question")
+                        or ""
+                    ).strip()
+                    prices_raw = m.get("outcomePrices")
                     try:
-                        pct = round(float(prices[idx]) * 100)
-                        if 0 <= pct <= 100:
-                            opciones_limpias.append((str(nombre_op), f"{pct}%"))
+                        prices = (
+                            json.loads(prices_raw)
+                            if isinstance(prices_raw, str)
+                            else (prices_raw or [])
+                        )
+                        if nombre_op and len(prices) > 0:
+                            pct = round(float(prices[0]) * 100)
+                            if 0 <= pct <= 100:
+                                etiqueta = "Empate" if "draw" in nombre_op.lower() else nombre_op[:14]
+                                opciones_partido.append((etiqueta, f"{pct}%"))
                     except Exception:
                         pass
 
-            if len(opciones_limpias) < 2:
+            # Caso B: Mercado único de 2 o 3 resultados directos
+            if len(opciones_partido) < 2:
+                opciones_partido = []
+                m0 = mercados_ev[0]
+                if isinstance(m0, dict):
+                    outcomes_raw = m0.get("outcomes")
+                    prices_raw = m0.get("outcomePrices")
+                    try:
+                        outcomes = (
+                            json.loads(outcomes_raw)
+                            if isinstance(outcomes_raw, str)
+                            else (outcomes_raw or [])
+                        )
+                        prices = (
+                            json.loads(prices_raw)
+                            if isinstance(prices_raw, str)
+                            else (prices_raw or [])
+                        )
+                        for idx, op_name in enumerate(outcomes):
+                            if idx < len(prices):
+                                pct = round(float(prices[idx]) * 100)
+                                if 0 <= pct <= 100:
+                                    etiqueta = "Empate" if "draw" in str(op_name).lower() else str(op_name)[:14]
+                                    opciones_partido.append((etiqueta, f"{pct}%"))
+                    except Exception:
+                        pass
+
+            if len(opciones_partido) < 2:
                 continue
 
-            # Formatear volumen 24h o total
-            vol_num = float(m.get("volume24hr") or m.get("volumeNum") or 0)
+            vol_num = float(ev.get("volume24hr") or ev.get("volume") or 0)
             if vol_num >= 1_000_000:
                 vol_str = f"${vol_num / 1_000_000:.2f}M"
             elif vol_num >= 1_000:
@@ -177,24 +217,40 @@ def obtener_top5_predicciones_fuente():
             else:
                 vol_str = f"${vol_num:.0f}"
 
-            categoria = str(m.get("category") or "Mercado Global").strip()
-            estado = "En vivo" if m.get("active") else "Programado"
+            es_en_vivo = bool(ev.get("live"))
+            estado = "En vivo" if es_en_vivo else "Programado"
 
-            normalizados.append({
-                "evento": pregunta[:75],
-                "categoria": categoria,
-                "volumen": vol_str,
-                "opciones": opciones_limpias[:3],
-                "estado": estado,
-            })
+            # Detectar liga desde tags si está disponible
+            liga = "Fútbol"
+            tags = ev.get("tags") or []
+            if isinstance(tags, list):
+                for t in tags:
+                    if isinstance(t, dict):
+                        lbl = str(t.get("label") or "").strip()
+                        if lbl and lbl.lower() not in ("sports", "soccer", "games"):
+                            liga = f"Fútbol · {lbl}"
+                            break
 
-            if len(normalizados) >= 5:
-                break
+            candidatos.append((
+                1 if es_en_vivo else 0,
+                vol_num,
+                {
+                    "evento": titulo[:75],
+                    "categoria": liga,
+                    "volumen": vol_str,
+                    "opciones": opciones_partido[:3],
+                    "estado": estado,
+                },
+            ))
 
-        return normalizados
+        # Priorizar partidos en vivo y luego mayor volumen 24h
+        candidatos.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        return [item[2] for item in candidatos[:5]]
+
     except Exception as e:
-        print(f"⚠️ [PREDICCIONES] Error consultando Polymarket: {e}")
+        print(f"⚠️ [PREDICCIONES] Error consultando fútbol en Polymarket: {e}")
         return []
+
 
 
 
