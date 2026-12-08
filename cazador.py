@@ -106,8 +106,79 @@ def notificar_al_bot(tasa, fecha):
     # 2. Notificamos al Bot Secundario
     enviar_webhook(URL_BOT_RAILWAY_SECUNDARIO, "Bot Secundario", json_payload)
 
+def construir_url_predicciones(url_base_o_bcv):
+    if not url_base_o_bcv:
+        return None
+    limpia = url_base_o_bcv.strip().rstrip("/")
+    if limpia.endswith("/actualizar_bcv"):
+        return limpia[:-len("/actualizar_bcv")] + "/actualizar_predicciones"
+    if limpia.endswith("/actualizar_predicciones"):
+        return limpia
+    return f"{limpia}/actualizar_predicciones"
+
+
+URL_PREDICCIONES_JSON = os.getenv("URL_PREDICCIONES_JSON")
+
+
+def obtener_top5_predicciones_fuente():
+    if not URL_PREDICCIONES_JSON:
+        return []
+
+    try:
+        res = requests.get(URL_PREDICCIONES_JSON, timeout=10)
+        if res.status_code != 200:
+            print(f"⚠️ [PREDICCIONES] Fuente respondió HTTP {res.status_code}")
+            return []
+
+        data = res.json()
+        lista = data.get("top5") if isinstance(data, dict) else data
+        if not isinstance(lista, list) or len(lista) == 0:
+            return []
+
+        normalizados = []
+        for item in lista[:5]:
+            if not isinstance(item, dict):
+                continue
+            opciones_raw = item.get("opciones") or []
+            opciones_limpias = []
+            for op in opciones_raw:
+                if isinstance(op, (list, tuple)) and len(op) >= 2:
+                    opciones_limpias.append((str(op[0]), str(op[1])))
+
+            normalizados.append({
+                "evento": str(item.get("evento", "Evento")),
+                "categoria": str(item.get("categoria", "Predicción")),
+                "volumen": str(item.get("volumen", "N/D")),
+                "opciones": opciones_limpias,
+                "estado": str(item.get("estado", "")),
+            })
+
+        return normalizados[:5]
+    except Exception as e:
+        print(f"⚠️ [PREDICCIONES] Error consultando fuente externa: {e}")
+        return []
+
+
+def notificar_predicciones_al_bot(top5):
+    if not isinstance(top5, list) or len(top5) == 0:
+        print("ℹ️ [PREDICCIONES] Sin datos nuevos para enviar; se conserva lo actual en Redis.")
+        return
+
+    payload_predicciones = {
+        "clave": CLAVE_SECRETA_BCV,
+        "top5": top5[:5],
+    }
+
+    url_sec_pred = construir_url_predicciones(URL_BOT_RAILWAY_SECUNDARIO)
+    if url_sec_pred:
+        enviar_webhook(url_sec_pred, "Bot Secundario (Predicciones)", payload_predicciones)
+
 if __name__ == "__main__":
     tasa, fecha = obtener_tasa_bcv_bypass()
     if tasa and fecha:
         notificar_al_bot(tasa, fecha)
+
+    top5_pred = obtener_top5_predicciones_fuente()
+    notificar_predicciones_al_bot(top5_pred)
+
         
