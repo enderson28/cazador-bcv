@@ -123,7 +123,7 @@ URL_PREDICCIONES_JSON = os.getenv("URL_PREDICCIONES_JSON")
 def obtener_top5_predicciones_fuente():
     url_futbol = (
         "https://gamma-api.polymarket.com/events"
-        "?tag_slug=soccer&active=true&closed=false&order=volume24hr&ascending=false&limit=20"
+        "?tag_slug=soccer&active=true&closed=false&order=volume24hr&ascending=false&limit=30"
     )
     try:
         headers = {
@@ -140,6 +140,8 @@ def obtener_top5_predicciones_fuente():
             return []
 
         candidatos = []
+        partidos_vistos = set()
+
         for ev in eventos:
             if not isinstance(ev, dict) or ev.get("closed"):
                 continue
@@ -148,13 +150,21 @@ def obtener_top5_predicciones_fuente():
             if not titulo:
                 continue
 
+            titulo_lower = titulo.lower()
+            # Omitir sub-mercados secundarios para priorizar el partido principal
+            if "more markets" in titulo_lower or "exact score" in titulo_lower:
+                continue
+
+            clave_partido = titulo_lower.split(" - ")[0].strip()
+            if clave_partido in partidos_vistos:
+                continue
+
             mercados_ev = ev.get("markets") or []
             if not isinstance(mercados_ev, list) or len(mercados_ev) == 0:
                 continue
 
             opciones_partido = []
 
-            # Caso A: Evento con 3 sub-mercados (Local / Empate / Visitante)
             if len(mercados_ev) >= 3:
                 for m in mercados_ev[:3]:
                     if not isinstance(m, dict):
@@ -179,7 +189,6 @@ def obtener_top5_predicciones_fuente():
                     except Exception:
                         pass
 
-            # Caso B: Mercado único de 2 o 3 resultados directos
             if len(opciones_partido) < 2:
                 opciones_partido = []
                 m0 = mercados_ev[0]
@@ -209,6 +218,8 @@ def obtener_top5_predicciones_fuente():
             if len(opciones_partido) < 2:
                 continue
 
+            partidos_vistos.add(clave_partido)
+
             vol_num = float(ev.get("volume24hr") or ev.get("volume") or 0)
             if vol_num >= 1_000_000:
                 vol_str = f"${vol_num / 1_000_000:.2f}M"
@@ -220,7 +231,6 @@ def obtener_top5_predicciones_fuente():
             es_en_vivo = bool(ev.get("live"))
             estado = "En vivo" if es_en_vivo else "Programado"
 
-            # Detectar liga desde tags si está disponible
             liga = "Fútbol"
             tags = ev.get("tags") or []
             if isinstance(tags, list):
@@ -243,14 +253,12 @@ def obtener_top5_predicciones_fuente():
                 },
             ))
 
-        # Priorizar partidos en vivo y luego mayor volumen 24h
         candidatos.sort(key=lambda x: (x[0], x[1]), reverse=True)
         return [item[2] for item in candidatos[:5]]
 
     except Exception as e:
         print(f"⚠️ [PREDICCIONES] Error consultando fútbol en Polymarket: {e}")
         return []
-
 
 
 
